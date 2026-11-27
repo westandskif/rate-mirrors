@@ -391,8 +391,8 @@ fn build_client(builder: reqwest::ClientBuilder) -> Result<reqwest::Client, AppE
         .map_err(|e| AppError::RequestError(format!("failed to build HTTP client: {}", e)))
 }
 
-pub fn default_client_builder() -> Result<reqwest::Client, AppError> {
-    build_client(reqwest::Client::builder())
+pub fn speed_test_client() -> Result<reqwest::Client, AppError> {
+    build_client(reqwest::Client::builder().pool_max_idle_per_host(0))
 }
 
 /// Time constants of the mirror-list fetch retry loop; tests pass a scaled-down copy.

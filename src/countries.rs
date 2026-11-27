@@ -207,4 +207,60 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn test_submarine_links_are_symmetric() {
+        for country in COUNTRIES {
+            for link in country
+                .links
+                .iter()
+                .filter(|l| l.link_type == LinkType::Submarine)
+            {
+                let neighbor = Country::from_str(link.code.as_str()).unwrap();
+                assert!(
+                    neighbor
+                        .links
+                        .iter()
+                        .any(|rev| rev.code == country.code && rev.link_type == LinkType::Submarine),
+                    "asymmetric submarine link {} -> {}",
+                    country.code,
+                    link.code
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_va_and_sc_submarine_cleanup() {
+        let va = Country::from_str("VA").unwrap();
+        assert_eq!(va.cable_connections_number, 0);
+        assert!(
+            va.links
+                .iter()
+                .all(|l| l.link_type != LinkType::Submarine),
+            "VA is landlocked and must have no submarine links"
+        );
+        assert!(
+            va.links
+                .iter()
+                .any(|l| l.code == "IT" && l.link_type == LinkType::Terrestrial),
+            "VA should retain Eurasia terrestrial links"
+        );
+
+        let sc = Country::from_str("SC").unwrap();
+        let sc_subs: HashSet<&str> = sc
+            .links
+            .iter()
+            .filter(|l| l.link_type == LinkType::Submarine)
+            .map(|l| l.code.as_str())
+            .collect();
+        assert!(!sc_subs.contains("US"));
+        assert!(!sc_subs.contains("VA"));
+        for expected in ["SO", "KE", "TZ", "EG", "DJ", "PK", "FR", "CY"] {
+            assert!(
+                sc_subs.contains(expected),
+                "SC should retain Indian Ocean submarine link to {expected}"
+            );
+        }
+    }
 }

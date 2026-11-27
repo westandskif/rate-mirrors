@@ -4400,11 +4400,6 @@
         "link_type": "Submarine"
       },
       {
-        "code": "SC",
-        "distance": 456102.396,
-        "link_type": "Submarine"
-      },
-      {
         "code": "SG",
         "distance": 10753519.845,
         "link_type": "Submarine"
@@ -4657,11 +4652,6 @@
       {
         "code": "VN",
         "distance": 10062962.896,
-        "link_type": "Submarine"
-      },
-      {
-        "code": "VA",
-        "distance": 882261.749,
         "link_type": "Submarine"
       },
       {
@@ -6141,7 +6131,7 @@
     "name": "Holy See (Vatican City State)",
     "continent": "Eurasia",
     "other_names": [],
-    "cable_connections_number": 4,
+    "cable_connections_number": 0,
     "internet_exchanges_number": 6,
     "links": [
       {
@@ -6225,11 +6215,6 @@
         "link_type": "Terrestrial"
       },
       {
-        "code": "SC",
-        "distance": 426166.834,
-        "link_type": "Submarine"
-      },
-      {
         "code": "PK",
         "distance": 12054462.401,
         "link_type": "Terrestrial"
@@ -6270,11 +6255,6 @@
         "link_type": "Terrestrial"
       },
       {
-        "code": "PR",
-        "distance": 2254324.185,
-        "link_type": "Submarine"
-      },
-      {
         "code": "IT",
         "distance": 7178903.329,
         "link_type": "Terrestrial"
@@ -6303,11 +6283,6 @@
         "code": "KG",
         "distance": 10709077.375,
         "link_type": "Terrestrial"
-      },
-      {
-        "code": "FR",
-        "distance": 6017882.758,
-        "link_type": "Submarine"
       },
       {
         "code": "MM",
@@ -6465,11 +6440,6 @@
         "link_type": "Terrestrial"
       },
       {
-        "code": "BR",
-        "distance": 5944769.146,
-        "link_type": "Submarine"
-      },
-      {
         "code": "UA",
         "distance": 8127140.72,
         "link_type": "Terrestrial"
@@ -6490,11 +6460,6 @@
         "link_type": "Terrestrial"
       },
       {
-        "code": "ES",
-        "distance": 6068618.618,
-        "link_type": "Submarine"
-      },
-      {
         "code": "MT",
         "distance": 7070527.508,
         "link_type": "Terrestrial"
@@ -6508,11 +6473,6 @@
         "code": "SK",
         "distance": 6496150.946,
         "link_type": "Terrestrial"
-      },
-      {
-        "code": "US",
-        "distance": 882261.749,
-        "link_type": "Submarine"
       },
       {
         "code": "MK",
@@ -12406,11 +12366,6 @@
       {
         "code": "TC",
         "distance": 741255.481,
-        "link_type": "Submarine"
-      },
-      {
-        "code": "VA",
-        "distance": 2254324.185,
         "link_type": "Submarine"
       },
       {
@@ -28310,11 +28265,6 @@
       {
         "code": "CL",
         "distance": 4735230.103,
-        "link_type": "Submarine"
-      },
-      {
-        "code": "VA",
-        "distance": 5944769.146,
         "link_type": "Submarine"
       },
       {
@@ -45151,16 +45101,6 @@
         "link_type": "Submarine"
       },
       {
-        "code": "US",
-        "distance": 456102.396,
-        "link_type": "Submarine"
-      },
-      {
-        "code": "VA",
-        "distance": 426166.834,
-        "link_type": "Submarine"
-      },
-      {
         "code": "LR",
         "distance": 4822676.65,
         "link_type": "Terrestrial"
@@ -51243,11 +51183,6 @@
         "link_type": "Submarine"
       },
       {
-        "code": "VA",
-        "distance": 6068618.618,
-        "link_type": "Submarine"
-      },
-      {
         "code": "AR",
         "distance": 9627037.356,
         "link_type": "Submarine"
@@ -56955,11 +56890,6 @@
       {
         "code": "MA",
         "distance": 1364394.726,
-        "link_type": "Submarine"
-      },
-      {
-        "code": "VA",
-        "distance": 6017882.758,
         "link_type": "Submarine"
       },
       {
