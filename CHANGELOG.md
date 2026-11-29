@@ -1,3 +1,49 @@
+# 0.35.0 (2026-11-29)
+
+- replaced jump-based country exploration with a 3-stage HTTP rating pipeline:
+  - Stage 1 (global sweep): probes 1 mirror per active country concurrently
+    (pre-sorting each country queue by parent-domain country count; runs a 2nd
+    fallback probe preferring a distinct `host:port` on failure, or a distinct
+    `host:port` fallback only when the 1st responds via an anycast CDN edge
+    header `cf-ray` / `x-amz-cf-id` / `x-fastly-request-id`) using the
+    configured test budget
+  - Stage 2 (deepening & neighbors): tests additional mirrors in up to 8 seed
+    countries (top 4 speed ∪ top 4 lowest connection time, ignoring anycast
+    CDN-edge Stage 1 responses when non-CDN results exist while keeping CDN
+    mirrors eligible for final ranking; sizing per-seed deepening from
+    `--country-test-mirrors-per-country`, `--top-mirrors-number-to-retest`, and
+    `--max-mirrors-to-output`, and skipping multi-country parent domains that
+    returned `HTTP 403`/`429` in Stage 1 or were already queued in Stage 2) plus
+    the closest submarine/terrestrial neighbors of the top 2 speed/latency
+    winners, with a labeled low-yield fallback when fewer than
+    `max(--top-mirrors-number-to-retest, --max-mirrors-to-output)` mirrors
+    succeed (skipped when >8 countries are probed in Stage 1 and every probe
+    fails before receiving an HTTP response)
+  - Stage 3 (sequential re-test): re-tests top mirrors at concurrency 1 and
+    re-sorts re-tested and remaining results together by speed (shortened
+    results heading to `==== RESULTS ====`)
+- lowered `--per-mirror-timeout` default from `8000` to `3000` ms (now that it
+  bounds connect/header setup separately from `--max-per-mirror`) and bumped
+  `--country-test-mirrors-per-country` default from `2` to `3`
+- deprecated and hid `--max-jumps` / `RATE_MIRRORS_MAX_JUMPS` and
+  `--entry-country` / `RATE_MIRRORS_ENTRY_COUNTRY` (accepted and ignored)
+- fixed speed-test accuracy and edge cases: share one `reqwest::Client` with
+  idle pooling disabled (`pool_max_idle_per_host(0)`), bound
+  `--per-mirror-timeout` to connect/header setup separately from the
+  `--max-per-mirror` download window, reject non-2xx statuses and mid-stream
+  download errors, count mid-stream stalls consistently across clean EOF and
+  timeout up to `--max-per-mirror`, and guard against zero-byte / `NaN` speeds
+  and `--eps-checks=0`
+- removed spurious submarine links on landlocked `VA` and the misattributed
+  `US`–`SC` link in `src/countries.json`, and dropped unused runtime
+  `cable_connections_number`, `internet_exchanges_number`, and `LinkType`
+  fields from compiled `Country`/`LinkTo` structs
+- added total elapsed time to the `FINISHED AT` comment
+- enforced `--max-mirrors-to-output` when falling back to untested mirrors on
+  total speed-test failure
+- removed `panic = "abort"` from `[profile.release]` to preserve Tokio per-task
+  panic isolation
+
 # 0.34.4 (2026-11-27)
 
 - compacted static country/link data: replaced `&'static str` country codes

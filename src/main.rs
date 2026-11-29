@@ -6,7 +6,7 @@ mod target_configs;
 mod targets;
 
 use crate::config::{AppError, Config, FetchMirrors};
-use crate::speed_test::{SpeedTestResult, SpeedTestResults, test_speed_by_countries};
+use crate::speed_test::{SpeedTestResults, test_speed_by_countries};
 use chrono::prelude::*;
 use config::LogFormatter;
 use itertools::Itertools;
@@ -22,6 +22,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread;
+use std::time::Instant;
 
 fn preserve_ownership(file: &fs::File, uid: u32, gid: u32) -> io::Result<()> {
     let tmp_meta = file.metadata()?;
@@ -222,6 +223,7 @@ fn run() -> Result<(), AppError> {
         !config.disable_comments_in_file,
     )?;
 
+    let started_at = Instant::now();
     output.display_comment(format!("STARTED AT: {}", Local::now()))?;
     output.display_comment(format!("VERSION: {}", env!("CARGO_PKG_VERSION")))?;
     output.display_comment(format!("ARGS: {}", env::args().join(" ")))?;
@@ -307,7 +309,7 @@ fn run() -> Result<(), AppError> {
     for progress in rx_progress.into_iter() {
         if let Err(err) = output.display_comment(progress) {
             // Exit before dropping rx_progress/rx_results/rx_mirrors so live worker
-            // threads cannot hit send().unwrap() and SIGABRT under panic = "abort".
+            // threads cannot panic on send().unwrap().
             match err {
                 AppError::StdoutBrokenPipe => std::process::exit(0),
                 err => {
@@ -319,9 +321,11 @@ fn run() -> Result<(), AppError> {
     }
 
     thread_handle.join().unwrap()?;
+    let elapsed = started_at.elapsed();
 
     let results: Vec<_> = rx_results.iter().flatten().collect();
 
+    let limit = max_mirrors_to_output.unwrap_or(usize::MAX);
     if results.is_empty() {
         let untested_mirrors: Vec<Mirror> = rx_mirrors.into_iter().collect();
         if untested_mirrors.len() == 0 {
@@ -333,24 +337,23 @@ fn run() -> Result<(), AppError> {
             return Err(AppError::SpeedTestsFailed);
         }
         output.display_comment("==== FAILED TO TEST SPEEDS, RETURNING UNTESTED MIRRORS ====")?;
-        for mirror in untested_mirrors.into_iter() {
+        for mirror in untested_mirrors.into_iter().take(limit) {
             output.display_mirror(&mirror)?;
         }
     } else {
-        output.display_comment("==== RESULTS (top re-tested) ====")?;
+        output.display_comment("==== RESULTS ====")?;
 
         for (index, result) in results.iter().enumerate() {
             output.display_comment(format!("{:>3}. {}", index + 1, result))?;
         }
 
-        output.display_comment(format!("FINISHED AT: {}", Local::now()))?;
+        output.display_comment(format!(
+            "FINISHED AT: {} ({:.2}s)",
+            Local::now(),
+            elapsed.as_secs_f64()
+        ))?;
 
-        let it: Box<dyn Iterator<Item = SpeedTestResult>> = match max_mirrors_to_output {
-            Some(n) => Box::new(results.into_iter().take(n)),
-            None => Box::new(results.into_iter()),
-        };
-
-        for result in it {
+        for result in results.into_iter().take(limit) {
             output.display_mirror(&result.item)?;
         }
     }

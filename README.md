@@ -3,7 +3,7 @@
 ![Tag Badge](https://img.shields.io/github/tag/westandskif/rate-mirrors.svg)
 [![License: CC BY-NC-SA 3.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%203.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc-sa/3.0/)
 
-A fast mirror ranking tool that finds the best mirrors for your Linux distribution. It uses submarine cable and internet exchange data to intelligently hop between countries and discover fast mirrors in ~30 seconds.
+A fast mirror ranking tool that finds the best mirrors for your Linux distribution. It runs a 3-stage HTTP rating pipeline with submarine cable and terrestrial topology data to discover fast mirrors in ~30 seconds.
 
 ## Table of Contents
 
@@ -88,9 +88,7 @@ rate-mirrors [OPTIONS] <SUBCOMMAND> [SUBCOMMAND-OPTIONS]
 | Option | Description | Default |
 |--------|-------------|---------|
 | `--save=FILE` | Save output to file instead of stdout | - |
-| `--concurrency=N` | Number of simultaneous speed tests | 16 |
-| `--max-jumps=N` | Maximum country hops | 7 |
-| `--entry-country=CC` | Starting country code | US |
+| `--concurrency=N` | Number of simultaneous speed tests for country-labeled mirrors (unlabeled mirrors use `--concurrency-for-unlabeled`) | 16 |
 | `--exclude-countries=CC,CC` | Exclude countries (comma-separated codes) | - |
 | `--include-countries=CC,CC` | Include only listed countries (comma-separated codes; ZZ = unknown). Mutually exclusive with `--exclude-countries` | - |
 | `--protocol=PROTO` | Test only specified protocol (http/https) | - |
@@ -108,22 +106,16 @@ rate-mirrors [OPTIONS] <SUBCOMMAND> [SUBCOMMAND-OPTIONS]
 
 ## Algorithm
 
-The tool uses:
-- Submarine cable connections data
-- Internet exchange locations and counts per country
-- Continental groupings for geographic proximity
+The tool uses a 3-stage HTTP mirror rating pipeline backed by submarine cable and terrestrial topology data:
 
 ### How it works (arch example):
 
 1. Fetch mirrors from [Arch Linux Mirror Status](https://archlinux.org/mirrors/status/json/)
-2. Filter out incomplete or outdated mirrors
+2. Filter out incomplete, outdated, excluded, or duplicate mirrors
 3. Sort by mirror score
-4. Starting from entry country, find neighbor countries using:
-   - Major internet hubs (first two jumps)
-   - Geographic proximity (every jump)
-5. Test mirrors from each country, track fastest and lowest-latency
-6. Jump to countries of best mirrors, repeat
-7. After max jumps, re-test top mirrors sequentially and output final ranking
+4. **Stage 1 (Global HTTP sweep):** Probe 1 mirror per active country concurrently (sorting each country's queue so single-country parent domains precede multi-country operators; falling back to a 2nd mirror on failure—preferring a distinct `host:port`—or to a distinct-host 2nd mirror if the 1st responds via an anycast CDN edge) using the configured speed-test timeouts and byte floor
+5. **Stage 2 (Deepening & topology neighbors):** Select the deduplicated union of the top 4 countries by Stage 1 download speed and top 4 by lowest connection time (excluding anycast CDN-edge responses unless all Stage 1 results are CDN-edged, while keeping CDN mirrors in the overall ranking pool), and test additional untested mirrors in those countries plus the closest submarine/terrestrial topology-linked neighbors of the top winners — preferring single-country domains and skipping multi-country operators that returned `HTTP 403`/`429` in Stage 1 or were already queued in Stage 2 (then test any unlabeled mirrors with `--concurrency-for-unlabeled`)
+6. **Stage 3 (Sequential re-test):** Re-test the top mirrors one at a time (`concurrency = 1`) for an uncontended measurement and output the final ranking sorted by speed
 
 **Data attribution:** Submarine cable and IX data from [TeleGeography](https://www2.telegeography.com).
 
@@ -156,20 +148,25 @@ Add to `~/.bashrc` or `~/.zshrc`, then run `ua-update-all`.
 # ARGS: rate-mirrors arch
 # FETCHED MIRRORS: 1147
 # MIRRORS LEFT AFTER FILTERING: 730
-# JUMP #1
-# EXPLORING US
-#     + NEIGHBOR UK (by HubsFirst)
-#     + NEIGHBOR DE (by DistanceFirst)
-# [DE] SpeedTestResult { speed: 29.0 MB/s; elapsed: 1.00s; connection_time: 79ms }
+# STAGE 1: PROBING 58 COUNTRIES...
+# [DE] SpeedTestResult { speed: 29.0 MB/s; elapsed: 400ms; connection_time: 21ms }
+# [SE] SpeedTestResult { speed: 48.2 MB/s; elapsed: 400ms; connection_time: 34ms }
 # ...
+# STAGE 1: 54/58 COUNTRIES SUCCEEDED
+#
+# STAGE 2: DEEPENING SE, DE, NL, PL, BY + NEIGHBORS: LT, CZ, FI
+# [SE] SpeedTestResult { speed: 61.4 MB/s; elapsed: 760ms; connection_time: 31ms }
+# [LT] SpeedTestResult { speed: 54.1 MB/s; elapsed: 810ms; connection_time: 28ms }
+# ...
+#
 # RE-TESTING TOP MIRRORS
-# [SE] SpeedTestResult { speed: 64.6 MB/s; elapsed: 745ms; connection_time: 122ms }
+# [SE] SpeedTestResult { speed: 64.6 MB/s; elapsed: 745ms; connection_time: 30ms }
 # [BY] SpeedTestResult { speed: 61.2 MB/s; elapsed: 786ms; connection_time: 16ms }
-# ==== RESULTS (top re-tested) ====
+# ==== RESULTS ====
 #   1. [SE] 64.6 MB/s -> https://mirror.osbeck.com/archlinux/
 #   2. [BY] 61.2 MB/s -> http://mirror.datacenter.by/pub/archlinux/
 #   3. [LT] 54.1 MB/s -> http://mirrors.atviras.lt/archlinux/
-# FINISHED AT: 2025-08-31 14:04:40.296066 +03:00
+# FINISHED AT: 2025-08-31 14:04:34.296066 +03:00 (13.08s)
 Server = https://mirror.osbeck.com/archlinux/$repo/os/$arch
 Server = http://mirror.datacenter.by/pub/archlinux/$repo/os/$arch
 Server = http://mirrors.atviras.lt/archlinux/$repo/os/$arch

@@ -185,8 +185,8 @@ pub struct Config {
     #[arg(env = "RATE_MIRRORS_PROTOCOL", long = "protocol", name = "protocol")]
     pub protocols: Vec<Protocol>,
 
-    /// Per-mirror speed test timeout in milliseconds
-    #[arg(env = "RATE_MIRRORS_PER_MIRROR_TIMEOUT", long, default_value = "8000")]
+    /// Per-mirror connection/header timeout in milliseconds
+    #[arg(env = "RATE_MIRRORS_PER_MIRROR_TIMEOUT", long, default_value = "3000")]
     pub per_mirror_timeout: u64,
 
     /// Minimum downloading time, required to measure mirror speed,
@@ -232,7 +232,7 @@ pub struct Config {
     #[arg(env = "RATE_MIRRORS_EPS_CHECKS", long, default_value = "40")]
     pub eps_checks: usize,
 
-    /// Number of simultaneous speed tests
+    /// Number of simultaneous speed tests for country-labeled mirrors (unlabeled mirrors use --concurrency-for-unlabeled)
     #[arg(env = "RATE_MIRRORS_CONCURRENCY", long, default_value = "16")]
     pub concurrency: usize,
 
@@ -244,17 +244,18 @@ pub struct Config {
     )]
     pub concurrency_for_unlabeled: usize,
 
-    /// Max number of jumps between countries, when finding top mirrors
-    #[arg(env = "RATE_MIRRORS_MAX_JUMPS", long, default_value = "7")]
+    /// Deprecated: ignored (retained for backward compatibility).
+    #[allow(dead_code)]
+    #[arg(env = "RATE_MIRRORS_MAX_JUMPS", long, default_value = "3", hide = true)]
     pub max_jumps: usize,
 
-    /// Entry country - first country (+ its neighbours) to test.
-    /// You don't need to change it unless you are just curious.
+    /// Deprecated: ignored (retained for backward compatibility).
+    #[allow(dead_code)]
     #[arg(
         env = "RATE_MIRRORS_ENTRY_COUNTRY",
         long,
         default_value = "US",
-        verbatim_doc_comment
+        hide = true
     )]
     pub entry_country: String,
 
@@ -293,7 +294,7 @@ pub struct Config {
     #[arg(
         env = "RATE_MIRRORS_COUNTRY_TEST_MIRRORS_PER_COUNTRY",
         long,
-        default_value = "2"
+        default_value = "3"
     )]
     pub country_test_mirrors_per_country: usize,
 
@@ -876,6 +877,93 @@ mod tests {
         ])
         .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::ArgumentConflict);
+    }
+
+    #[test]
+    fn deprecated_max_jumps_and_entry_country_parse_and_are_hidden() {
+        use clap::{CommandFactory, Parser};
+
+        let cmd = Config::command();
+        let max_jumps_arg = cmd
+            .get_arguments()
+            .find(|a| a.get_id() == "max_jumps")
+            .expect("max_jumps argument must exist");
+        assert!(max_jumps_arg.is_hide_set(), "max_jumps must be hidden");
+        assert_eq!(
+            max_jumps_arg.get_env(),
+            Some(std::ffi::OsStr::new("RATE_MIRRORS_MAX_JUMPS"))
+        );
+        assert_eq!(
+            max_jumps_arg
+                .get_default_values()
+                .iter()
+                .map(|v| v.as_os_str())
+                .collect::<Vec<_>>(),
+            vec![std::ffi::OsStr::new("3")]
+        );
+
+        let entry_country_arg = cmd
+            .get_arguments()
+            .find(|a| a.get_id() == "entry_country")
+            .expect("entry_country argument must exist");
+        assert!(
+            entry_country_arg.is_hide_set(),
+            "entry_country must be hidden"
+        );
+        assert_eq!(
+            entry_country_arg.get_env(),
+            Some(std::ffi::OsStr::new("RATE_MIRRORS_ENTRY_COUNTRY"))
+        );
+        assert_eq!(
+            entry_country_arg
+                .get_default_values()
+                .iter()
+                .map(|v| v.as_os_str())
+                .collect::<Vec<_>>(),
+            vec![std::ffi::OsStr::new("US")]
+        );
+
+        let help = Config::command().render_help().to_string();
+        assert!(!help.contains("--max-jumps"), "help must hide --max-jumps");
+        assert!(
+            !help.contains("--entry-country"),
+            "help must hide --entry-country"
+        );
+
+        let parsed_cli = Config::try_parse_from([
+            "rate-mirrors",
+            "--max-jumps=5",
+            "--entry-country=DE",
+            "stdin",
+        ])
+        .unwrap();
+        assert_eq!(parsed_cli.max_jumps, 5);
+        assert_eq!(parsed_cli.entry_country, "DE");
+    }
+
+    #[test]
+    fn speed_test_budget_and_country_mirror_defaults() {
+        use clap::CommandFactory;
+
+        let cmd = Config::command();
+        let default_for = |id: &str| {
+            cmd.get_arguments()
+                .find(|a| a.get_id() == id)
+                .unwrap_or_else(|| panic!("{id} argument must exist"))
+                .get_default_values()
+                .iter()
+                .map(|v| v.as_os_str())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            default_for("per_mirror_timeout"),
+            vec![std::ffi::OsStr::new("3000")]
+        );
+        assert_eq!(
+            default_for("country_test_mirrors_per_country"),
+            vec![std::ffi::OsStr::new("3")]
+        );
     }
 }
 

@@ -42,17 +42,10 @@ impl PartialEq<&str> for CountryCode {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LinkType {
-    Terrestrial,
-    Submarine,
-}
-
 #[derive(Debug, Clone, Copy)]
 pub struct LinkTo {
     pub code: CountryCode,
     pub distance: f32,
-    pub link_type: LinkType,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -60,8 +53,6 @@ pub struct LinkTo {
 pub struct Country {
     pub code: CountryCode,
     pub name: &'static str,
-    pub cable_connections_number: u16,
-    pub internet_exchanges_number: u16,
     pub links: &'static [LinkTo],
 }
 
@@ -120,7 +111,7 @@ mod tests {
         #[cfg(target_pointer_width = "64")]
         assert_eq!(std::mem::size_of::<Country>(), 40);
         #[cfg(target_pointer_width = "32")]
-        assert_eq!(std::mem::size_of::<Country>(), 24);
+        assert_eq!(std::mem::size_of::<Country>(), 20);
     }
 
     #[test]
@@ -208,20 +199,80 @@ mod tests {
         }
     }
 
+    #[derive(serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+    enum JsonLinkType {
+        Terrestrial,
+        Submarine,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct JsonLink {
+        code: String,
+        distance: f64,
+        link_type: JsonLinkType,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct JsonCountry {
+        code: String,
+        cable_connections_number: u16,
+        links: Vec<JsonLink>,
+    }
+
+    fn load_countries_json() -> Vec<JsonCountry> {
+        serde_json::from_str(include_str!("countries.json"))
+            .expect("src/countries.json must parse")
+    }
+
+    #[test]
+    fn test_compiled_links_match_countries_json() {
+        let json_countries = load_countries_json();
+        assert_eq!(
+            COUNTRIES.len(),
+            json_countries.len(),
+            "compiled COUNTRIES length must match countries.json"
+        );
+
+        for (compiled, raw) in COUNTRIES.iter().zip(&json_countries) {
+            assert_eq!(compiled.code.as_str(), raw.code);
+            let compiled_links: Vec<(&str, u32)> = compiled
+                .links
+                .iter()
+                .map(|l| (l.code.as_str(), l.distance.to_bits()))
+                .collect();
+            let raw_links: Vec<(&str, u32)> = raw
+                .links
+                .iter()
+                .map(|l| (l.code.as_str(), (l.distance as f32).to_bits()))
+                .collect();
+            assert_eq!(
+                compiled_links, raw_links,
+                "compiled links for {} diverged from countries.json",
+                compiled.code
+            );
+        }
+    }
+
     #[test]
     fn test_submarine_links_are_symmetric() {
-        for country in COUNTRIES {
+        let json_countries = load_countries_json();
+        let by_code: std::collections::HashMap<&str, &JsonCountry> = json_countries
+            .iter()
+            .map(|c| (c.code.as_str(), c))
+            .collect();
+
+        for country in &json_countries {
             for link in country
                 .links
                 .iter()
-                .filter(|l| l.link_type == LinkType::Submarine)
+                .filter(|l| l.link_type == JsonLinkType::Submarine)
             {
-                let neighbor = Country::from_str(link.code.as_str()).unwrap();
+                let neighbor = by_code[link.code.as_str()];
                 assert!(
                     neighbor
                         .links
                         .iter()
-                        .any(|rev| rev.code == country.code && rev.link_type == LinkType::Submarine),
+                        .any(|rev| rev.code == country.code && rev.link_type == JsonLinkType::Submarine),
                     "asymmetric submarine link {} -> {}",
                     country.code,
                     link.code
@@ -232,26 +283,33 @@ mod tests {
 
     #[test]
     fn test_va_and_sc_submarine_cleanup() {
-        let va = Country::from_str("VA").unwrap();
+        let json_countries = load_countries_json();
+        let va = json_countries
+            .iter()
+            .find(|c| c.code == "VA")
+            .expect("VA should exist in countries.json");
         assert_eq!(va.cable_connections_number, 0);
         assert!(
             va.links
                 .iter()
-                .all(|l| l.link_type != LinkType::Submarine),
+                .all(|l| l.link_type != JsonLinkType::Submarine),
             "VA is landlocked and must have no submarine links"
         );
         assert!(
             va.links
                 .iter()
-                .any(|l| l.code == "IT" && l.link_type == LinkType::Terrestrial),
+                .any(|l| l.code == "IT" && l.link_type == JsonLinkType::Terrestrial),
             "VA should retain Eurasia terrestrial links"
         );
 
-        let sc = Country::from_str("SC").unwrap();
+        let sc = json_countries
+            .iter()
+            .find(|c| c.code == "SC")
+            .expect("SC should exist in countries.json");
         let sc_subs: HashSet<&str> = sc
             .links
             .iter()
-            .filter(|l| l.link_type == LinkType::Submarine)
+            .filter(|l| l.link_type == JsonLinkType::Submarine)
             .map(|l| l.code.as_str())
             .collect();
         assert!(!sc_subs.contains("US"));

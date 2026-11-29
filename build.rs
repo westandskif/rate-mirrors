@@ -2,16 +2,9 @@ use serde::Deserialize;
 use std::{collections::BTreeMap, env, fmt::Write, fs, path::Path};
 
 #[derive(Deserialize)]
-enum RawLinkType {
-    Terrestrial,
-    Submarine,
-}
-
-#[derive(Deserialize)]
 struct RawLink {
     code: String,
     distance: f64,
-    link_type: RawLinkType,
 }
 
 #[derive(Deserialize)]
@@ -19,8 +12,6 @@ struct RawCountry {
     code: String,
     name: String,
     other_names: Vec<String>,
-    cable_connections_number: u16,
-    internet_exchanges_number: u16,
     links: Vec<RawLink>,
 }
 
@@ -55,8 +46,8 @@ fn main() {
         let country_code = format_country_code(&c.code, "country");
         write!(
             out,
-            "    Country {{ code: {country_code}, name: {:?}, cable_connections_number: {}, internet_exchanges_number: {}, links: &[",
-            c.name, c.cable_connections_number, c.internet_exchanges_number
+            "    Country {{ code: {country_code}, name: {:?}, links: &[",
+            c.name
         )
         .unwrap();
         for (i, link) in c.links.iter().enumerate() {
@@ -72,13 +63,9 @@ fn main() {
                 out.push_str(", ");
             }
             let link_code = format_country_code(&link.code, &format!("link from {}", c.code));
-            let link_type = match link.link_type {
-                RawLinkType::Terrestrial => "Terrestrial",
-                RawLinkType::Submarine => "Submarine",
-            };
             write!(
                 out,
-                "LinkTo {{ code: {link_code}, distance: {distance:?}_f32, link_type: LinkType::{link_type} }}"
+                "LinkTo {{ code: {link_code}, distance: {distance:?}_f32 }}"
             )
             .unwrap();
         }
