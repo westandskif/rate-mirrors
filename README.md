@@ -3,125 +3,107 @@
 ![Tag Badge](https://img.shields.io/github/tag/westandskif/rate-mirrors.svg)
 [![License: CC BY-NC-SA 3.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%203.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc-sa/3.0/)
 
-A fast mirror ranking tool that finds the best mirrors for your Linux distribution. It runs a 3-stage HTTP rating pipeline with submarine cable and terrestrial topology data to discover fast mirrors in ~30 seconds.
-
-## Table of Contents
-
-- [Quick Start](#quick-start)
-- [Installation](#installation)
-- [Supported Distributions](#supported-distributions)
-- [Usage](#usage)
-- [Common Options](#common-options)
-- [Algorithm](#algorithm)
-- [Examples](#examples)
-- [Exit Codes](#exit-codes)
-- [License](#license)
+Tests and ranks package mirrors for Arch-based Linux distributions, OpenBSD, or custom mirror lists in ~10–20 seconds from the command line, without root permissions. Filters out outdated mirrors when upstream sync data is available and prints a ready-to-use mirrorlist.
 
 ## Quick Start
 
 ```bash
-# Arch Linux
+# Preview ranked mirrors on stdout
+rate-mirrors arch
+
+# Arch Linux: write to /etc/pacman.d/mirrorlist
 rate-mirrors arch | sudo tee /etc/pacman.d/mirrorlist
 
-# Manjaro
+# Manjaro: write to /etc/pacman.d/mirrorlist
 rate-mirrors manjaro | sudo tee /etc/pacman.d/mirrorlist
 
-# With backup
-export TMPFILE="$(mktemp)"; \
-    rate-mirrors --save=$TMPFILE arch --max-delay=21600 \
-    && sudo mv /etc/pacman.d/mirrorlist /etc/pacman.d/mirrorlist-backup \
-    && sudo mv $TMPFILE /etc/pacman.d/mirrorlist
-
-# See all options
+# See all base and subcommand flags
 rate-mirrors --help
+rate-mirrors arch --help
 ```
+
+> **Note:** Piping directly to `sudo tee` overwrites `/etc/pacman.d/mirrorlist` as soon as output starts. To leave your existing mirrorlist untouched if a run fails or is interrupted, save to a temporary file first with `--save` as shown in [Everyday use on Arch Linux](#everyday-use-on-arch-linux).
 
 ## Installation
 
-| Platform | Command | Notes |
-|----------|---------|-------|
-| Arch Linux (default) | `sudo pacman -S rate-mirrors` | Pre-built, dynamically linked glibc |
-| Arch Linux (AUR, binary) | `yay -S rate-mirrors-bin` | Pre-built, statically linked musl |
-| Arch Linux (AUR, source) | `yay -S rate-mirrors-git` | Build from source, dynamically linked glibc |
+| Platform | Command / Link | Notes |
+|----------|----------------|-------|
+| Arch Linux (`extra`) | `sudo pacman -S rate-mirrors` | Official package (dynamically linked, glibc) |
+| Arch Linux (AUR, binary) | `yay -S rate-mirrors-bin` | Pre-built static binary (musl) |
+| Arch Linux (AUR, git) | `yay -S rate-mirrors-git` | Built from latest source (glibc) |
 | OpenBSD | `pkg_add rate-mirrors` | From ports |
-| GitHub Releases | [Download](https://github.com/westandskif/rate-mirrors/releases) | Pre-built binaries |
-| From source | `cargo build --release --locked` | Requires Rust toolchain |
+| GitHub Releases | [Releases](https://github.com/westandskif/rate-mirrors/releases) | Pre-built static Linux binaries (archive binary is `rate_mirrors`; install on `PATH` as `rate-mirrors`) |
+| From source | `cargo build --release --locked` | Rust 1.85+; outputs `target/release/rate_mirrors` (install on `PATH` as `rate-mirrors`) |
 
 ## Supported Distributions
 
-### Arch-based
-
-| Command | Distribution | Notes |
-|---------|-------------|-------|
-| `rate-mirrors arch` | Arch Linux | Skips outdated/syncing mirrors |
-| `rate-mirrors arch4edu` | Arch4edu | |
-| `rate-mirrors archarm` | Arch Linux ARM | |
-| `rate-mirrors arcolinux` | ArcoLinux | |
-| `rate-mirrors artix` | Artix Linux | Skips outdated/syncing mirrors |
-| `rate-mirrors blackarch` | BlackArch Linux | |
-| `rate-mirrors cachyos` | CachyOS | |
-| `rate-mirrors chaotic-aur` | Chaotic-AUR | Arch Linux repository |
-| `rate-mirrors archlinuxcn` | Arch Linux CN | Chinese community repo |
+| Command | Target | Notes |
+|---------|--------|-------|
+| `rate-mirrors arch` | Arch Linux | Skips syncing and outdated mirrors |
+| `rate-mirrors artix` | Artix Linux | Skips syncing and outdated mirrors |
+| `rate-mirrors cachyos` | CachyOS | Skips errored and outdated mirrors (with default status API) |
 | `rate-mirrors endeavouros` | EndeavourOS | Skips outdated mirrors |
-| `rate-mirrors manjaro` | Manjaro | Skips outdated mirrors |
+| `rate-mirrors manjaro` | Manjaro | Skips outdated mirrors; filters by `--branch` |
+| `rate-mirrors arch4edu` | Arch4edu | Arch Linux community repository |
+| `rate-mirrors archarm` | Arch Linux ARM | |
+| `rate-mirrors archlinuxcn` | Arch Linux CN | Chinese community repository |
+| `rate-mirrors arcolinux` | ArcoLinux | |
+| `rate-mirrors blackarch` | BlackArch Linux | |
+| `rate-mirrors chaotic-aur` | Chaotic-AUR | Arch Linux third-party repository |
 | `rate-mirrors rebornos` | RebornOS | |
-
-### Other
-
-| Command | Distribution |
-|---------|-------------|
-| `rate-mirrors openbsd` | OpenBSD |
-| `rate-mirrors stdin` | Custom mirrors (see [Advanced Usage](#advanced-usage-stdin)) |
+| `rate-mirrors openbsd` | OpenBSD | Outputs mirror URLs (use `--max-mirrors-to-output=1` for `/etc/installurl`) |
+| `rate-mirrors stdin` | Custom list | Reads URLs from stdin (see [Custom mirrors via stdin](#custom-mirrors-via-stdin)) |
 
 ## Usage
 
-```
+```text
 rate-mirrors [OPTIONS] <SUBCOMMAND> [SUBCOMMAND-OPTIONS]
 ```
 
-- Run `rate-mirrors --help` to see base options
-- Run `rate-mirrors <subcommand> --help` to see subcommand-specific options
-- The tool doesn't need root; use `--allow-root` if you must run as root
+- Base options go **before** `<SUBCOMMAND>` (`rate-mirrors --help`); target-specific options go **after** it (`rate-mirrors <subcommand> --help`).
+- Configuration flags also accept `RATE_MIRRORS_*` environment variables (listed in `--help`, e.g. `RATE_MIRRORS_MAX_DELAY=21600`).
+- Running as root is refused unless `--allow-root` (or `RATE_MIRRORS_ALLOW_ROOT=true`) is set.
 
 ## Common Options
 
 | Option | Description | Default |
 |--------|-------------|---------|
-| `--save=FILE` | Save output to file instead of stdout | - |
-| `--concurrency=N` | Number of simultaneous speed tests for country-labeled mirrors (unlabeled mirrors use `--concurrency-for-unlabeled`) | 16 |
-| `--exclude-countries=CC,CC` | Exclude countries (comma-separated codes) | - |
-| `--include-countries=CC,CC` | Include only listed countries (comma-separated codes; ZZ = unknown). Mutually exclusive with `--exclude-countries` | - |
-| `--protocol=PROTO` | Test only specified protocol (http/https) | - |
-| `--max-mirrors-to-output=N` | Maximum mirrors to output | - |
-| `--disable-comments` | Disable printing comments | false |
-| `--disable-untested-fallback` | Exit with error when all speed tests fail instead of outputting untested mirrors | false |
-| `--allow-root` | Allow running as root | false |
+| `--save=FILE` | Atomically write output to `FILE` on success (in addition to stdout) | - |
+| `--protocol=PROTO` | Test only `http` or `https` (repeatable; defaults to both, preferring `https` when a mirror offers both) | both |
+| `--include-countries=CC,CC` | Test only listed 2-letter ISO country codes (`ZZ` = unknown; mutually exclusive with `--exclude-countries`) | - |
+| `--exclude-countries=CC,CC` | Skip listed 2-letter ISO country codes (`ZZ` = unknown; mutually exclusive with `--include-countries`) | - |
+| `--max-mirrors-to-output=N` | Output at most `N` mirrors | all |
+| `--concurrency=N` | Parallel speed tests for country-labeled mirrors (`--concurrency-for-unlabeled`, default `40`, applies when country is unknown) | `16` |
+| `--disable-comments` | Omit `#` progress and summary comments from all output | `false` |
+| `--disable-comments-in-file` | Omit `#` comments only from the `--save` file | `false` |
+| `--disable-untested-fallback` | Exit with an error if every speed test fails instead of outputting untested filtered mirrors | `false` |
+| `--allow-root` | Allow running as root | `false` |
 
-### Subcommand Options (arch example)
+### Subcommand Options (`arch` example)
 
 | Option | Description | Default |
 |--------|-------------|---------|
-| `--completion=N` | Minimum sync completion (0.0-1.0) | 1.0 |
-| `--sort-mirrors-by=MODE` | Sort by: score_asc, score_desc, delay_asc, delay_desc | score_asc |
+| `--max-delay=SECONDS` | Maximum seconds since last mirror sync (e.g. `21600` = 6 hours) | `86400` |
+| `--completion=RATIO` | Minimum mirror sync completion (`0.0`–`1.0`) | `1` |
+| `--sort-mirrors-by=MODE` | Order before testing: `score_asc`, `score_desc`, `delay_asc`, `delay_desc`, `random` | `score_asc` |
+| `--fetch-first-tier-only` | Test only Tier 1 mirrors | `false` |
 
-## Algorithm
+## How It Works
 
-The tool uses a 3-stage HTTP mirror rating pipeline backed by submarine cable and terrestrial topology data:
+Instead of testing hundreds of mirrors blindly, `rate-mirrors` narrows down candidates in three HTTP stages:
 
-### How it works (arch example):
-
-1. Fetch mirrors from [Arch Linux Mirror Status](https://archlinux.org/mirrors/status/json/)
-2. Filter out incomplete, outdated, excluded, or duplicate mirrors
-3. Sort by mirror score
-4. **Stage 1 (Global HTTP sweep):** Probe 1 mirror per active country concurrently (sorting each country's queue so single-country parent domains precede multi-country operators; falling back to a 2nd mirror on failure—preferring a distinct `host:port`—or to a distinct-host 2nd mirror if the 1st responds via an anycast CDN edge) using the configured speed-test timeouts and byte floor
-5. **Stage 2 (Deepening & topology neighbors):** Select the deduplicated union of the top 4 countries by Stage 1 download speed and top 4 by lowest connection time (excluding anycast CDN-edge responses unless all Stage 1 results are CDN-edged, while keeping CDN mirrors in the overall ranking pool), and test additional untested mirrors in those countries plus the closest submarine/terrestrial topology-linked neighbors of the top winners — preferring single-country domains and skipping multi-country operators that returned `HTTP 403`/`429` in Stage 1 or were already queued in Stage 2 (then test any unlabeled mirrors with `--concurrency-for-unlabeled`)
-6. **Stage 3 (Sequential re-test):** Re-test the top mirrors one at a time (`concurrency = 1`) for an uncontended measurement and output the final ranking sorted by speed
+1. **Fetch & filter:** Downloads the target's mirror list, drops syncing or outdated mirrors when upstream status data is available, applies country and protocol filters, and deduplicates identical HTTP/HTTPS mirrors (preferring `https`).
+2. **Stage 1 — Global country sweep:** Probes countries in parallel (starting with one mirror per country) to find where your connection gets the best download speed and lowest latency.
+3. **Stage 2 — Deepen top regions & neighbors:** Tests more mirrors in the fastest and lowest-latency countries, plus neighboring countries connected by submarine cables or terrestrial links (along with any mirrors that have no country label).
+4. **Stage 3 — Sequential re-test:** Re-tests the top mirrors one at a time so parallel downloads don't skew the final measurements, then prints the mirrorlist sorted fastest-first.
 
 **Data attribution:** Submarine cable and IX data from [TeleGeography](https://www2.telegeography.com).
 
 ## Examples
 
 ### Everyday use on Arch Linux
+
+Add to `~/.bashrc` or `~/.zshrc`, then run `ua-update-all`:
 
 ```bash
 alias ua-drop-caches='sudo paccache -rk3; yay -Sc --aur --noconfirm'
@@ -134,17 +116,17 @@ alias ua-update-all='export TMPFILE="$(mktemp)"; \
       && yay -Syyu --noconfirm'
 ```
 
-Notes:
-- `sudo true` prompts for password at the start
-- `paccache` is from `pacman-contrib`
-- `yay` is an AUR helper
+- `sudo true` prompts for your `sudo` password upfront.
+- `--save=$TMPFILE` writes the file only when `rate-mirrors` succeeds; `--max-delay=21600` restricts candidates to mirrors synced within the last 6 hours.
+- `paccache` comes from `pacman-contrib`; `yay` is an AUR helper.
 
-Add to `~/.bashrc` or `~/.zshrc`, then run `ua-update-all`.
+### Sample output
 
-### Output example
+Progress and summary lines use `#` comments, so the full output is already a valid mirrorlist (abbreviated below):
 
-```
+```text
 # STARTED AT: 2025-08-31 14:04:21.217766 +03:00
+# VERSION: 0.35.0
 # ARGS: rate-mirrors arch
 # FETCHED MIRRORS: 1147
 # MIRRORS LEFT AFTER FILTERING: 730
@@ -163,24 +145,26 @@ Add to `~/.bashrc` or `~/.zshrc`, then run `ua-update-all`.
 # [SE] SpeedTestResult { speed: 64.6 MB/s; elapsed: 745ms; connection_time: 30ms }
 # [BY] SpeedTestResult { speed: 61.2 MB/s; elapsed: 786ms; connection_time: 16ms }
 # ==== RESULTS ====
-#   1. [SE] 64.6 MB/s -> https://mirror.osbeck.com/archlinux/
-#   2. [BY] 61.2 MB/s -> http://mirror.datacenter.by/pub/archlinux/
-#   3. [LT] 54.1 MB/s -> http://mirrors.atviras.lt/archlinux/
+#   1. [SE] SpeedTestResult { speed: 64.6 MB/s; elapsed: 745ms; connection_time: 30ms } -> https://mirror.osbeck.com/archlinux/
+#   2. [BY] SpeedTestResult { speed: 61.2 MB/s; elapsed: 786ms; connection_time: 16ms } -> http://mirror.datacenter.by/pub/archlinux/
+#   3. [LT] SpeedTestResult { speed: 54.1 MB/s; elapsed: 810ms; connection_time: 28ms } -> http://mirrors.atviras.lt/archlinux/
+#   ...
 # FINISHED AT: 2025-08-31 14:04:34.296066 +03:00 (13.08s)
 Server = https://mirror.osbeck.com/archlinux/$repo/os/$arch
 Server = http://mirror.datacenter.by/pub/archlinux/$repo/os/$arch
 Server = http://mirrors.atviras.lt/archlinux/$repo/os/$arch
+...
 ```
 
-### Advanced Usage: stdin
+### Custom mirrors via stdin
 
-For custom mirror lists or unsupported distributions:
+For unsupported distributions or custom mirror lists, pipe URLs (with optional tab-separated country codes) to `stdin`:
 
 ```bash
-# Input format (tab-separated):
-# URL
-# COUNTRY<tab>URL
-# URL<tab>COUNTRY
+# Accepted line formats (tab-separated by default; override with --separator):
+#   URL
+#   COUNTRY<tab>URL
+#   URL<tab>COUNTRY
 
 cat mirrors.txt | rate-mirrors --concurrency=40 stdin \
     --path-to-test="extra/os/x86_64/extra.files" \
@@ -190,18 +174,12 @@ cat mirrors.txt | rate-mirrors --concurrency=40 stdin \
 ```
 
 Example `mirrors.txt`:
-```
+
+```text
 https://mirror-a.example.org/repo/
 US	https://mirror-b.example.org/repo/
 https://mirror-c.example.org/repo/	DE
 ```
-
-## Exit Codes
-
-| Code | Meaning |
-|------|---------|
-| 0 | Success |
-| 1 | Error (network failure, invalid arguments, etc.) |
 
 ## License
 
