@@ -35,8 +35,10 @@ jobs:
       matrix:
         target: [ x86_64-unknown-linux-musl, aarch64-unknown-linux-musl ]
         include:
+          # Pin ubuntu-24.04: ubuntu-26.04 defaults to amd64v3 (AVX/AVX2), breaking
+          # baseline x86-64 CPUs via C/static deps (actions/runner-images#15409).
           - target: x86_64-unknown-linux-musl
-            os: ubuntu-latest
+            os: ubuntu-24.04
           - target: aarch64-unknown-linux-musl
             os: ubuntu-24.04-arm
 

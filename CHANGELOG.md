@@ -1,3 +1,9 @@
+# 0.35.1 (2026-12-08)
+
+- pinned the `x86_64-unknown-linux-musl` release build runner to `ubuntu-24.04`
+  to avoid `SIGILL` on non-AVX x86-64 CPUs caused by `ubuntu-26.04` runners
+  defaulting to `amd64v3` (`x86-64-v3`) toolchain packages
+
 # 0.35.0 (2026-11-29)
 
 - replaced jump-based country exploration with a 3-stage HTTP rating pipeline:
