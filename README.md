@@ -7,22 +7,27 @@ Tests and ranks package mirrors for Arch-based Linux distributions, OpenBSD, or 
 
 ## Quick Start
 
+On Arch Linux, rank mirrors and save the results in one run. The command also prints the list so you can review it.
+
 ```bash
-# Preview ranked mirrors on stdout
-rate-mirrors arch
-
-# Arch Linux: write to /etc/pacman.d/mirrorlist
-rate-mirrors arch | sudo tee /etc/pacman.d/mirrorlist
-
-# Manjaro: write to /etc/pacman.d/mirrorlist
-rate-mirrors manjaro | sudo tee /etc/pacman.d/mirrorlist
-
-# See all base and subcommand flags
-rate-mirrors --help
-rate-mirrors arch --help
+rate-mirrors --save=mirrorlist arch
 ```
 
-> **Note:** Piping directly to `sudo tee` overwrites `/etc/pacman.d/mirrorlist` as soon as output starts. To leave your existing mirrorlist untouched if a run fails or is interrupted, save to a temporary file first with `--save` as shown in [Everyday use on Arch Linux](#everyday-use-on-arch-linux).
+On Manjaro, use `rate-mirrors --save=mirrorlist manjaro` instead. To preview without saving, omit `--save=mirrorlist`.
+
+Once you've reviewed the saved list, you can install it and back up the previous one with a single command.
+
+```bash
+sudo install -m 644 --backup=simple --suffix=-backup mirrorlist /etc/pacman.d/mirrorlist
+```
+
+For a reusable shell function, see [Updating your mirrorlist on Arch Linux](#updating-your-mirrorlist-on-arch-linux). See `rate-mirrors --help` and `rate-mirrors arch --help` for available options.
+
+## When to run rate-mirrors
+
+Run `rate-mirrors` when setting up your system, switching networks or locations, or when package downloads become noticeably slower.
+
+If your mirrors are fast and reliable, **keep using your existing mirrorlist**. There's no need to rank mirrors before every upgrade. Each run downloads data from multiple mirrors, so reusing the list saves you time and reduces traffic for mirror operators.
 
 ## Installation
 
@@ -102,24 +107,22 @@ Instead of testing hundreds of mirrors blindly, `rate-mirrors` narrows down cand
 
 ## Examples
 
-### Everyday use on Arch Linux
+### Updating your mirrorlist on Arch Linux
 
-Add to `~/.bashrc` or `~/.zshrc`, then run `ua-update-all`:
+Add this function to `~/.bashrc` or `~/.zshrc`, then run `update-mirrors` whenever you want to refresh your list. Run system upgrades separately as usual.
 
 ```bash
-alias ua-drop-caches='sudo paccache -rk3; yay -Sc --aur --noconfirm'
-alias ua-update-all='export TMPFILE="$(mktemp)"; \
-    sudo true; \
-    rate-mirrors --save=$TMPFILE arch --max-delay=21600 \
-      && sudo mv /etc/pacman.d/mirrorlist /etc/pacman.d/mirrorlist-backup \
-      && sudo mv $TMPFILE /etc/pacman.d/mirrorlist \
-      && ua-drop-caches \
-      && yay -Syyu --noconfirm'
+update-mirrors() (
+    tmpfile=$(mktemp) || exit 1
+    trap 'rm -f "$tmpfile"' EXIT
+
+    rate-mirrors --save="$tmpfile" --disable-untested-fallback arch --max-delay=21600 &&
+        [ -s "$tmpfile" ] &&
+        sudo install -m 644 --backup=simple --suffix=-backup "$tmpfile" /etc/pacman.d/mirrorlist
+)
 ```
 
-- `sudo true` prompts for your `sudo` password upfront.
-- `--save=$TMPFILE` writes the file only when `rate-mirrors` succeeds; `--max-delay=21600` restricts candidates to mirrors synced within the last 6 hours.
-- `paccache` comes from `pacman-contrib`; `yay` is an AUR helper.
+The function considers mirrors synced within the last six hours and keeps your current list if all speed tests fail. Only the installation step needs `sudo`. It backs up the previous list to `/etc/pacman.d/mirrorlist-backup`.
 
 ### Sample output
 
