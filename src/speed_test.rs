@@ -287,9 +287,16 @@ async fn test_single_mirror(
     let _permit = semaphore.acquire().await.unwrap();
 
     let started_connecting = Instant::now();
+    let mut request = client.get(mirror.url_to_test.as_str());
+    if config.max_bytes_per_mirror > 0 {
+        request = request.header(
+            reqwest::header::RANGE,
+            format!("bytes=0-{}", config.max_bytes_per_mirror - 1),
+        );
+    }
     let response = match tokio::time::timeout(
         Duration::from_millis(config.per_mirror_timeout),
-        client.get(mirror.url_to_test.as_str()).send(),
+        request.send(),
     )
     .await
     {
@@ -365,7 +372,10 @@ async fn test_single_mirror(
             }
         };
         let chunk_size = chunk.len();
-        bytes_downloaded += chunk_size;
+        bytes_downloaded = bytes_downloaded.saturating_add(chunk_size);
+        if config.max_bytes_per_mirror > 0 && bytes_downloaded >= config.max_bytes_per_mirror {
+            break;
+        }
 
         now = Instant::now();
         let chunk_speed = chunk_size as f64 / now.duration_since(prev_ts).as_secs_f64();
@@ -989,6 +999,7 @@ mod tests {
             min_per_mirror: 10,
             max_per_mirror: 80,
             min_bytes_per_mirror: 1024,
+            max_bytes_per_mirror: 10_000_000,
             eps: 0.0625,
             eps_checks: 40,
             concurrency: 8,
@@ -1047,6 +1058,9 @@ mod tests {
             delay: Duration,
             header_delay: Duration,
         },
+        RangeAware {
+            body: Vec<u8>,
+        },
         WithHeaders {
             headers: Vec<(&'static str, &'static str)>,
             inner: Box<RouteResponse>,
@@ -1073,6 +1087,8 @@ mod tests {
         }
     }
 
+    type RangeHeaderLog = Vec<(String, Option<String>)>;
+
     struct ServerStats {
         connections: usize,
         max_requests_per_connection: usize,
@@ -1080,6 +1096,7 @@ mod tests {
         max_retest_in_flight: usize,
         hits: HashMap<String, usize>,
         request_log: Vec<String>,
+        range_headers: RangeHeaderLog,
     }
 
     struct LocalHttpServer {
@@ -1092,6 +1109,7 @@ mod tests {
         max_retest_in_flight: Arc<AtomicUsize>,
         hits: Arc<Mutex<HashMap<String, usize>>>,
         request_log: Arc<Mutex<Vec<String>>>,
+        range_headers: Arc<Mutex<RangeHeaderLog>>,
         handle: JoinHandle<()>,
     }
 
@@ -1113,6 +1131,7 @@ mod tests {
             let max_retest_in_flight = Arc::new(AtomicUsize::new(0));
             let hits = Arc::new(Mutex::new(HashMap::new()));
             let request_log = Arc::new(Mutex::new(Vec::new()));
+            let range_headers = Arc::new(Mutex::new(Vec::new()));
             let handler = Arc::new(handler);
 
             let stop_flag = Arc::clone(&stop);
@@ -1122,6 +1141,7 @@ mod tests {
             let max_retest_in_flight_counter = Arc::clone(&max_retest_in_flight);
             let hit_map = Arc::clone(&hits);
             let req_log = Arc::clone(&request_log);
+            let range_log = Arc::clone(&range_headers);
 
             let handle = thread::spawn(move || {
                 let mut workers = Vec::new();
@@ -1143,6 +1163,7 @@ mod tests {
                     let worker_max_retest_in_flight = Arc::clone(&max_retest_in_flight_counter);
                     let worker_hits = Arc::clone(&hit_map);
                     let worker_req_log = Arc::clone(&req_log);
+                    let worker_range_log = Arc::clone(&range_log);
                     let worker_handler = Arc::clone(&handler);
                     workers.push(thread::spawn(move || {
                         handle_connection(
@@ -1155,6 +1176,7 @@ mod tests {
                             worker_max_retest_in_flight,
                             worker_hits,
                             worker_req_log,
+                            worker_range_log,
                             worker_handler,
                         );
                     }));
@@ -1174,6 +1196,7 @@ mod tests {
                 max_retest_in_flight,
                 hits,
                 request_log,
+                range_headers,
                 handle,
             }
         }
@@ -1196,11 +1219,15 @@ mod tests {
                 max_retest_in_flight: self.max_retest_in_flight.load(Ordering::SeqCst),
                 hits: self.hits.lock().unwrap().clone(),
                 request_log: self.request_log.lock().unwrap().clone(),
+                range_headers: self.range_headers.lock().unwrap().clone(),
             }
         }
     }
 
-    fn read_http_path(stream: &mut TcpStream, stop: &AtomicBool) -> Option<String> {
+    fn read_http_request(
+        stream: &mut TcpStream,
+        stop: &AtomicBool,
+    ) -> Option<(String, Option<String>)> {
         let mut request = Vec::new();
         let mut buf = [0_u8; 1024];
         while !request.windows(4).any(|w| w == b"\r\n\r\n") {
@@ -1218,9 +1245,16 @@ mod tests {
             }
         }
         let header_str = std::str::from_utf8(&request).ok()?;
-        let first_line = header_str.lines().next()?;
+        let mut lines = header_str.lines();
+        let first_line = lines.next()?;
         let path = first_line.split_whitespace().nth(1)?;
-        Some(path.to_string())
+        let range = lines.find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.trim()
+                .eq_ignore_ascii_case("range")
+                .then(|| value.trim().to_string())
+        });
+        Some((path.to_string(), range))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1234,6 +1268,7 @@ mod tests {
         max_retest_in_flight: Arc<AtomicUsize>,
         hits: Arc<Mutex<HashMap<String, usize>>>,
         request_log: Arc<Mutex<Vec<String>>>,
+        range_headers: Arc<Mutex<RangeHeaderLog>>,
         handler: Arc<F>,
     ) where
         F: Fn(&str) -> RouteResponse + Send + Sync,
@@ -1244,12 +1279,16 @@ mod tests {
 
         let mut reqs_on_conn: usize = 0;
         while !stop.load(Ordering::SeqCst) {
-            let Some(path) = read_http_path(&mut stream, &stop) else {
+            let Some((path, range_header)) = read_http_request(&mut stream, &stop) else {
                 break;
             };
             reqs_on_conn += 1;
             max_reqs_per_conn.fetch_max(reqs_on_conn, Ordering::SeqCst);
             request_log.lock().unwrap().push(path.clone());
+            range_headers
+                .lock()
+                .unwrap()
+                .push((path.clone(), range_header.clone()));
             let hit_count = {
                 let mut map = hits.lock().unwrap();
                 let entry = map.entry(path.clone()).or_insert(0);
@@ -1426,6 +1465,45 @@ mod tests {
                             thread::sleep(delay);
                         }
                     }
+                    break;
+                }
+                RouteResponse::RangeAware { body } => {
+                    in_flight_guard.take();
+                    retest_guard.take();
+                    if let Some(range) = range_header.as_deref() {
+                        if let Some(end) = range
+                            .strip_prefix("bytes=0-")
+                            .and_then(|s| s.parse::<usize>().ok())
+                        {
+                            if body.is_empty() {
+                                let header = format!(
+                                    "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */0\r\nContent-Length: 0\r\n{extra_headers}Connection: close\r\n\r\n"
+                                );
+                                let _ = stream.write_all(header.as_bytes());
+                            } else {
+                                let actual_end = end.min(body.len() - 1);
+                                let slice = &body[..=actual_end];
+                                let header = format!(
+                                    "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-{actual_end}/{}\r\nContent-Length: {}\r\n{extra_headers}Connection: close\r\n\r\n",
+                                    body.len(),
+                                    slice.len()
+                                );
+                                if stream.write_all(header.as_bytes()).is_ok() {
+                                    let _ = stream.write_all(slice);
+                                }
+                            }
+                            let _ = stream.flush();
+                            break;
+                        }
+                    }
+                    let header = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n{extra_headers}Connection: close\r\n\r\n",
+                        body.len()
+                    );
+                    if stream.write_all(header.as_bytes()).is_ok() {
+                        let _ = stream.write_all(&body);
+                    }
+                    let _ = stream.flush();
                     break;
                 }
                 RouteResponse::WithHeaders { .. } => unreachable!("unwrapped above"),
@@ -4275,5 +4353,227 @@ mod tests {
             assert!(stats.hits.get("/nl-shared").copied().unwrap_or(0) >= 1);
             assert_eq!(results.len(), 4);
         }
+    }
+
+    #[test]
+    fn max_bytes_per_mirror_sends_range_and_accepts_206_responses() {
+        let server = LocalHttpServer::start(|path| match path {
+            "/large" => RouteResponse::RangeAware {
+                body: vec![b'a'; 262_144],
+            },
+            "/small" => RouteResponse::RangeAware {
+                body: vec![b'b'; 16_384],
+            },
+            other => panic!("unexpected path: {other}"),
+        });
+
+        let client = speed_test_client().unwrap();
+        let runtime = Runtime::new().unwrap();
+        let semaphore = Arc::new(Semaphore::new(2));
+
+        // File larger than cap, with min == max boundary.
+        let mut large_cfg = test_config();
+        large_cfg.min_bytes_per_mirror = 32_768;
+        large_cfg.max_bytes_per_mirror = 32_768;
+        large_cfg.max_per_mirror = 1000;
+        large_cfg.eps_checks = 0;
+
+        let (tx, _rx) = mpsc::channel();
+        let large_res = runtime
+            .block_on(test_single_mirror(
+                make_mirror(&server.url("/large"), Some("US")),
+                client.clone(),
+                Arc::new(large_cfg),
+                Arc::clone(&semaphore),
+                tx,
+            ))
+            .expect("206 response matching max_bytes_per_mirror == min_bytes_per_mirror must succeed");
+        let large_bytes = (large_res.speed * large_res.elapsed.as_secs_f64()).round() as usize;
+        assert_eq!(large_bytes, 32_768);
+
+        // File smaller than cap but >= min_bytes_per_mirror still succeeds with 206.
+        let mut small_cfg = test_config();
+        small_cfg.min_bytes_per_mirror = 4_096;
+        small_cfg.max_bytes_per_mirror = 32_768;
+        small_cfg.max_per_mirror = 1000;
+        small_cfg.eps_checks = 0;
+
+        let (tx, _rx) = mpsc::channel();
+        let small_res = runtime
+            .block_on(test_single_mirror(
+                make_mirror(&server.url("/small"), Some("DE")),
+                client.clone(),
+                Arc::new(small_cfg),
+                Arc::clone(&semaphore),
+                tx,
+            ))
+            .expect("206 response for file smaller than cap must succeed");
+        let small_bytes = (small_res.speed * small_res.elapsed.as_secs_f64()).round() as usize;
+        assert_eq!(small_bytes, 16_384);
+
+        drop(client);
+        runtime.shutdown_timeout(Duration::from_secs(1));
+        let stats = server.stop();
+
+        assert_eq!(
+            stats.range_headers,
+            vec![
+                ("/large".to_string(), Some("bytes=0-32767".to_string())),
+                ("/small".to_string(), Some("bytes=0-32767".to_string())),
+            ]
+        );
+    }
+
+    #[test]
+    fn max_bytes_per_mirror_enforces_client_cutoff_immediately_when_server_ignores_range() {
+        let server = LocalHttpServer::start(|path| match path {
+            "/truncated-at-cap" => RouteResponse::Truncated {
+                declared_len: 200_000,
+                body: vec![b'x'; 80_000],
+            },
+            "/burst-then-stall" => RouteResponse::BurstThenStall {
+                declared_len: 500_000,
+                burst: vec![b'y'; 80_000],
+                stall: Duration::from_millis(400),
+            },
+            other => panic!("unexpected path: {other}"),
+        });
+
+        let client = speed_test_client().unwrap();
+        let runtime = Runtime::new().unwrap();
+        let semaphore = Arc::new(Semaphore::new(2));
+
+        let mut cfg = test_config();
+        cfg.min_bytes_per_mirror = 70_000;
+        cfg.max_bytes_per_mirror = 80_000;
+        cfg.max_per_mirror = 1000;
+        cfg.eps_checks = 0;
+        let cfg = Arc::new(cfg);
+
+        // Any extra `response.chunk().await` after reaching 80,000 bytes would hit
+        // premature EOF (Content-Length: 200000) and fail with DownloadError.
+        let (tx, _rx) = mpsc::channel();
+        let trunc_res = runtime
+            .block_on(test_single_mirror(
+                make_mirror(&server.url("/truncated-at-cap"), Some("US")),
+                client.clone(),
+                Arc::clone(&cfg),
+                Arc::clone(&semaphore),
+                tx,
+            ))
+            .expect("must stop immediately at bytes_downloaded == max_bytes_per_mirror without reading further");
+        let trunc_bytes = (trunc_res.speed * trunc_res.elapsed.as_secs_f64()).round() as usize;
+        assert_eq!(trunc_bytes, 80_000);
+
+        // Must also stop immediately on a 200 OK stream without waiting out a stall or max_per_mirror.
+        let (tx, _rx) = mpsc::channel();
+        let burst_res = runtime
+            .block_on(test_single_mirror(
+                make_mirror(&server.url("/burst-then-stall"), Some("DE")),
+                client.clone(),
+                Arc::clone(&cfg),
+                Arc::clone(&semaphore),
+                tx,
+            ))
+            .expect("must stop immediately when burst reaches max_bytes_per_mirror");
+        let burst_bytes = (burst_res.speed * burst_res.elapsed.as_secs_f64()).round() as usize;
+        assert_eq!(burst_bytes, 80_000);
+        assert!(
+            burst_res.elapsed < Duration::from_millis(250),
+            "byte cap must exit before the 400ms stall / 1000ms max_per_mirror, got {:?}",
+            burst_res.elapsed
+        );
+
+        drop(client);
+        runtime.shutdown_timeout(Duration::from_secs(1));
+        let stats = server.stop();
+
+        assert_eq!(
+            stats.range_headers,
+            vec![
+                (
+                    "/truncated-at-cap".to_string(),
+                    Some("bytes=0-79999".to_string())
+                ),
+                (
+                    "/burst-then-stall".to_string(),
+                    Some("bytes=0-79999".to_string())
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn max_bytes_per_mirror_zero_disables_range_and_byte_cap() {
+        let server = LocalHttpServer::start(|_| RouteResponse::RangeAware {
+            body: vec![b'z'; 131_072],
+        });
+
+        let mut cfg = test_config();
+        cfg.min_bytes_per_mirror = 1_024;
+        cfg.max_bytes_per_mirror = 0;
+        cfg.max_per_mirror = 1000;
+        cfg.eps_checks = 0;
+
+        let client = speed_test_client().unwrap();
+        let runtime = Runtime::new().unwrap();
+        let semaphore = Arc::new(Semaphore::new(2));
+
+        let (tx, _rx) = mpsc::channel();
+        let res = runtime
+            .block_on(test_single_mirror(
+                make_mirror(&server.url("/unlimited"), Some("NL")),
+                client.clone(),
+                Arc::new(cfg),
+                semaphore,
+                tx,
+            ))
+            .expect("unlimited mode must succeed");
+        let bytes = (res.speed * res.elapsed.as_secs_f64()).round() as usize;
+        assert_eq!(bytes, 131_072);
+
+        drop(client);
+        runtime.shutdown_timeout(Duration::from_secs(1));
+        let stats = server.stop();
+
+        assert_eq!(stats.range_headers, vec![("/unlimited".to_string(), None)]);
+    }
+
+    #[test]
+    fn max_bytes_per_mirror_still_enforces_min_bytes_floor() {
+        let server = LocalHttpServer::start(|_| RouteResponse::RangeAware {
+            body: vec![b's'; 10_000],
+        });
+
+        let mut cfg = test_config();
+        cfg.min_bytes_per_mirror = 20_000;
+        cfg.max_bytes_per_mirror = 80_000;
+        cfg.max_per_mirror = 1000;
+        cfg.eps_checks = 0;
+
+        let client = speed_test_client().unwrap();
+        let runtime = Runtime::new().unwrap();
+        let semaphore = Arc::new(Semaphore::new(2));
+
+        let (tx, _rx) = mpsc::channel();
+        let res = runtime.block_on(test_single_mirror(
+            make_mirror(&server.url("/too-small"), Some("FR")),
+            client.clone(),
+            Arc::new(cfg),
+            semaphore,
+            tx,
+        ));
+        assert!(
+            matches!(res, Err(SpeedTestError::TooFewBytesDownloadedError)),
+            "expected TooFewBytesDownloadedError when 206 body is smaller than min_bytes_per_mirror, got {res:?}"
+        );
+
+        drop(client);
+        runtime.shutdown_timeout(Duration::from_secs(1));
+        let stats = server.stop();
+        assert_eq!(
+            stats.range_headers,
+            vec![("/too-small".to_string(), Some("bytes=0-79999".to_string()))]
+        );
     }
 }

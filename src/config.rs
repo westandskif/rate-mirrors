@@ -17,7 +17,7 @@ use crate::target_configs::rebornos::RebornOSTarget;
 use crate::target_configs::stdin::StdinTarget;
 // use crate::target_configs::ubuntu::UbuntuTarget;
 use ambassador::{Delegate, delegatable_trait};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 use serde::de::DeserializeOwned;
 use std::collections::HashSet;
 use std::fmt;
@@ -207,6 +207,16 @@ pub struct Config {
         default_value = "70000"
     )]
     pub min_bytes_per_mirror: usize,
+
+    /// Maximum number of bytes to download per mirror probe (0 = unlimited).
+    /// Sends an HTTP Range header and enforces the cutoff client-side.
+    #[arg(
+        env = "RATE_MIRRORS_MAX_BYTES_PER_MIRROR",
+        long,
+        default_value = "10000000",
+        verbatim_doc_comment
+    )]
+    pub max_bytes_per_mirror: usize,
     /// Relative speed-jitter threshold used for early stopping.
     ///
     /// After the minimum measurement requirements are met, stop when the
@@ -343,7 +353,30 @@ pub struct Config {
 
 impl Config {
     pub fn new() -> Self {
-        Self::parse().populate_country_sets()
+        Self::try_from_args(std::env::args_os()).unwrap_or_else(|err| err.exit())
+    }
+
+    pub fn try_from_args<I, T>(args: I) -> Result<Self, clap::Error>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<std::ffi::OsString> + Clone,
+    {
+        let config = Self::try_parse_from(args)?.populate_country_sets();
+        config.validate()?;
+        Ok(config)
+    }
+
+    fn validate(&self) -> Result<(), clap::Error> {
+        if self.max_bytes_per_mirror > 0 && self.max_bytes_per_mirror < self.min_bytes_per_mirror {
+            return Err(Self::command().error(
+                clap::error::ErrorKind::ValueValidation,
+                format!(
+                    "--max-bytes-per-mirror ({}) must be 0 (unlimited) or at least --min-bytes-per-mirror ({})",
+                    self.max_bytes_per_mirror, self.min_bytes_per_mirror
+                ),
+            ));
+        }
+        Ok(())
     }
 
     fn populate_country_sets(mut self) -> Self {
@@ -964,6 +997,113 @@ mod tests {
             default_for("country_test_mirrors_per_country"),
             vec![std::ffi::OsStr::new("3")]
         );
+        assert_eq!(
+            default_for("max_bytes_per_mirror"),
+            vec![std::ffi::OsStr::new("10000000")]
+        );
+        let max_bytes_arg = cmd
+            .get_arguments()
+            .find(|a| a.get_id() == "max_bytes_per_mirror")
+            .expect("max_bytes_per_mirror argument must exist");
+        assert_eq!(
+            max_bytes_arg.get_env(),
+            Some(std::ffi::OsStr::new("RATE_MIRRORS_MAX_BYTES_PER_MIRROR"))
+        );
+    }
+
+    fn parse_with_byte_budget_env(
+        min_env: Option<&str>,
+        max_env: Option<&str>,
+        args: &[&str],
+    ) -> Result<Config, clap::Error> {
+        let _guard = MIRROR_SOURCE_ENV_LOCK.lock().unwrap();
+        let old_min = std::env::var_os("RATE_MIRRORS_MIN_BYTES_PER_MIRROR");
+        let old_max = std::env::var_os("RATE_MIRRORS_MAX_BYTES_PER_MIRROR");
+
+        unsafe {
+            match min_env {
+                Some(value) => std::env::set_var("RATE_MIRRORS_MIN_BYTES_PER_MIRROR", value),
+                None => std::env::remove_var("RATE_MIRRORS_MIN_BYTES_PER_MIRROR"),
+            }
+            match max_env {
+                Some(value) => std::env::set_var("RATE_MIRRORS_MAX_BYTES_PER_MIRROR", value),
+                None => std::env::remove_var("RATE_MIRRORS_MAX_BYTES_PER_MIRROR"),
+            }
+        }
+
+        let result = Config::try_from_args(args);
+
+        unsafe {
+            match old_min {
+                Some(value) => std::env::set_var("RATE_MIRRORS_MIN_BYTES_PER_MIRROR", value),
+                None => std::env::remove_var("RATE_MIRRORS_MIN_BYTES_PER_MIRROR"),
+            }
+            match old_max {
+                Some(value) => std::env::set_var("RATE_MIRRORS_MAX_BYTES_PER_MIRROR", value),
+                None => std::env::remove_var("RATE_MIRRORS_MAX_BYTES_PER_MIRROR"),
+            }
+        }
+
+        result
+    }
+
+    #[test]
+    fn max_bytes_per_mirror_validation_and_env() {
+        let default_cfg = parse_with_byte_budget_env(None, None, &["rate-mirrors", "stdin"])
+            .expect("defaults must validate");
+        assert_eq!(default_cfg.min_bytes_per_mirror, 70_000);
+        assert_eq!(default_cfg.max_bytes_per_mirror, 10_000_000);
+
+        let equal_cfg = parse_with_byte_budget_env(
+            None,
+            None,
+            &[
+                "rate-mirrors",
+                "--min-bytes-per-mirror=70000",
+                "--max-bytes-per-mirror=70000",
+                "stdin",
+            ],
+        )
+        .expect("equal min and max bytes must validate");
+        assert_eq!(equal_cfg.max_bytes_per_mirror, 70_000);
+
+        let unlimited_cfg = parse_with_byte_budget_env(
+            None,
+            None,
+            &[
+                "rate-mirrors",
+                "--min-bytes-per-mirror=20000000",
+                "--max-bytes-per-mirror=0",
+                "stdin",
+            ],
+        )
+        .expect("max_bytes_per_mirror=0 (unlimited) must validate regardless of min");
+        assert_eq!(unlimited_cfg.max_bytes_per_mirror, 0);
+
+        let env_cfg =
+            parse_with_byte_budget_env(None, Some("5000000"), &["rate-mirrors", "stdin"])
+                .expect("valid env override must validate");
+        assert_eq!(env_cfg.max_bytes_per_mirror, 5_000_000);
+
+        let too_small_cli = parse_with_byte_budget_env(
+            None,
+            None,
+            &["rate-mirrors", "--max-bytes-per-mirror=50000", "stdin"],
+        )
+        .unwrap_err();
+        assert_eq!(too_small_cli.kind(), ErrorKind::ValueValidation);
+
+        let min_exceeds_default_max = parse_with_byte_budget_env(
+            None,
+            None,
+            &["rate-mirrors", "--min-bytes-per-mirror=20000000", "stdin"],
+        )
+        .unwrap_err();
+        assert_eq!(min_exceeds_default_max.kind(), ErrorKind::ValueValidation);
+
+        let too_small_env =
+            parse_with_byte_budget_env(None, Some("1000"), &["rate-mirrors", "stdin"]).unwrap_err();
+        assert_eq!(too_small_env.kind(), ErrorKind::ValueValidation);
     }
 }
 

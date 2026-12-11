@@ -73,6 +73,7 @@ rate-mirrors [OPTIONS] <SUBCOMMAND> [SUBCOMMAND-OPTIONS]
 | `--include-countries=CC,CC` | Test only listed 2-letter ISO country codes (`ZZ` = unknown; mutually exclusive with `--exclude-countries`) | - |
 | `--exclude-countries=CC,CC` | Skip listed 2-letter ISO country codes (`ZZ` = unknown; mutually exclusive with `--include-countries`) | - |
 | `--max-mirrors-to-output=N` | Output at most `N` mirrors | all |
+| `--max-bytes-per-mirror=BYTES` | Maximum bytes to download per mirror probe (`0` = unlimited; sends HTTP `Range` and stops client-side) | `10000000` |
 | `--concurrency=N` | Parallel speed tests for country-labeled mirrors (`--concurrency-for-unlabeled`, default `40`, applies when country is unknown) | `16` |
 | `--disable-comments` | Omit `#` progress and summary comments from all output | `false` |
 | `--disable-comments-in-file` | Omit `#` comments only from the `--save` file | `false` |

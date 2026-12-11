@@ -1,3 +1,13 @@
+# 0.36.0 (2026-12-11)
+
+- added `--max-bytes-per-mirror` / `RATE_MIRRORS_MAX_BYTES_PER_MIRROR` to
+  limit each probe, including re-tests, to 10,000,000 bytes by default.
+  Each probe requests an HTTP `Range` and stops reading after the chunk that
+  reaches or exceeds the limit, even if the mirror ignores the header.
+  Set the limit to `0` to disable both the byte limit and the `Range` header.
+- if you set `--min-bytes-per-mirror` above 10,000,000, you now need to
+  raise `--max-bytes-per-mirror` to at least that value or set it to `0`
+
 # 0.35.1 (2026-12-08)
 
 - pinned the `x86_64-unknown-linux-musl` release build runner to `ubuntu-24.04`
