@@ -21,13 +21,11 @@ Once you've reviewed the saved list, you can install it and back up the previous
 sudo install -m 644 --backup=simple --suffix=-backup mirrorlist /etc/pacman.d/mirrorlist
 ```
 
-For a reusable shell function, see [Updating your mirrorlist on Arch Linux](#updating-your-mirrorlist-on-arch-linux). See `rate-mirrors --help` and `rate-mirrors arch --help` for available options.
+For a reusable shell function, see [Updating your mirrorlist on Arch Linux](#updating-your-mirrorlist-on-arch-linux).
 
 ## When to run rate-mirrors
 
-Run `rate-mirrors` when setting up your system, switching networks or locations, or when package downloads become noticeably slower.
-
-If your mirrors are fast and reliable, **keep using your existing mirrorlist**. There's no need to rank mirrors before every upgrade. Each run downloads data from multiple mirrors, so reusing the list saves you time and reduces traffic for mirror operators.
+Run `rate-mirrors` when you set up your system, change networks or locations, or notice slower downloads. If your mirrors work well, **keep your existing mirrorlist**. Skipping the speed tests before routine upgrades saves time and reduces mirror traffic.
 
 ## Installation
 
@@ -61,11 +59,7 @@ If your mirrors are fast and reliable, **keep using your existing mirrorlist**. 
 
 ## Usage
 
-```text
-rate-mirrors [OPTIONS] <SUBCOMMAND> [SUBCOMMAND-OPTIONS]
-```
-
-- Base options go **before** `<SUBCOMMAND>` (`rate-mirrors --help`); target-specific options go **after** it (`rate-mirrors <subcommand> --help`).
+- Put general options **before** the subcommand (`rate-mirrors --help`) and target-specific options **after** it (`rate-mirrors arch --help`).
 - Configuration flags also accept `RATE_MIRRORS_*` environment variables (listed in `--help`, e.g. `RATE_MIRRORS_MAX_DELAY=21600`).
 - Running as root is refused unless `--allow-root` (or `RATE_MIRRORS_ALLOW_ROOT=true`) is set.
 
@@ -78,21 +72,9 @@ rate-mirrors [OPTIONS] <SUBCOMMAND> [SUBCOMMAND-OPTIONS]
 | `--include-countries=CC,CC` | Test only listed 2-letter ISO country codes (`ZZ` = unknown; mutually exclusive with `--exclude-countries`) | - |
 | `--exclude-countries=CC,CC` | Skip listed 2-letter ISO country codes (`ZZ` = unknown; mutually exclusive with `--include-countries`) | - |
 | `--max-mirrors-to-output=N` | Output at most `N` mirrors | all |
-| `--max-bytes-per-mirror=BYTES` | Maximum bytes to download per mirror probe (`0` = unlimited; sends HTTP `Range` and stops client-side) | `10000000` |
-| `--concurrency=N` | Parallel speed tests for country-labeled mirrors (`--concurrency-for-unlabeled`, default `40`, applies when country is unknown) | `16` |
 | `--disable-comments` | Omit `#` progress and summary comments from all output | `false` |
 | `--disable-comments-in-file` | Omit `#` comments only from the `--save` file | `false` |
 | `--disable-untested-fallback` | Exit with an error if every speed test fails instead of outputting untested filtered mirrors | `false` |
-| `--allow-root` | Allow running as root | `false` |
-
-### Subcommand Options (`arch` example)
-
-| Option | Description | Default |
-|--------|-------------|---------|
-| `--max-delay=SECONDS` | Maximum seconds since last mirror sync (e.g. `21600` = 6 hours) | `86400` |
-| `--completion=RATIO` | Minimum mirror sync completion (`0.0`–`1.0`) | `1` |
-| `--sort-mirrors-by=MODE` | Order before testing: `score_asc`, `score_desc`, `delay_asc`, `delay_desc`, `random` | `score_asc` |
-| `--fetch-first-tier-only` | Test only Tier 1 mirrors | `false` |
 
 ## How It Works
 
@@ -126,54 +108,24 @@ The function considers mirrors synced within the last six hours and keeps your c
 
 ### Sample output
 
-Progress and summary lines use `#` comments, so the full output is already a valid mirrorlist (abbreviated below):
+`rate-mirrors arch` prefixes progress and rankings with `#` so pacman can use the output directly.
 
 ```text
-# STARTED AT: 2025-08-31 14:04:21.217766 +03:00
-# VERSION: 0.35.0
-# ARGS: rate-mirrors arch
-# FETCHED MIRRORS: 1147
-# MIRRORS LEFT AFTER FILTERING: 730
-# STAGE 1: PROBING 58 COUNTRIES...
-# [DE] SpeedTestResult { speed: 29.0 MB/s; elapsed: 400ms; connection_time: 21ms }
-# [SE] SpeedTestResult { speed: 48.2 MB/s; elapsed: 400ms; connection_time: 34ms }
-# ...
-# STAGE 1: 54/58 COUNTRIES SUCCEEDED
-#
-# STAGE 2: DEEPENING SE, DE, NL, PL, BY + NEIGHBORS: LT, CZ, FI
-# [SE] SpeedTestResult { speed: 61.4 MB/s; elapsed: 760ms; connection_time: 31ms }
-# [LT] SpeedTestResult { speed: 54.1 MB/s; elapsed: 810ms; connection_time: 28ms }
-# ...
-#
-# RE-TESTING TOP MIRRORS
-# [SE] SpeedTestResult { speed: 64.6 MB/s; elapsed: 745ms; connection_time: 30ms }
-# [BY] SpeedTestResult { speed: 61.2 MB/s; elapsed: 786ms; connection_time: 16ms }
 # ==== RESULTS ====
-#   1. [SE] SpeedTestResult { speed: 64.6 MB/s; elapsed: 745ms; connection_time: 30ms } -> https://mirror.osbeck.com/archlinux/
-#   2. [BY] SpeedTestResult { speed: 61.2 MB/s; elapsed: 786ms; connection_time: 16ms } -> http://mirror.datacenter.by/pub/archlinux/
-#   3. [LT] SpeedTestResult { speed: 54.1 MB/s; elapsed: 810ms; connection_time: 28ms } -> http://mirrors.atviras.lt/archlinux/
-#   ...
-# FINISHED AT: 2025-08-31 14:04:34.296066 +03:00 (13.08s)
+#   1. [SE] SpeedTestResult { speed: 64.6 MB/s; elapsed: 154ms; connection_time: 30ms } -> https://mirror.osbeck.com/archlinux/
+#   2. [BY] SpeedTestResult { speed: 61.2 MB/s; elapsed: 163ms; connection_time: 16ms } -> http://mirror.datacenter.by/pub/archlinux/
 Server = https://mirror.osbeck.com/archlinux/$repo/os/$arch
 Server = http://mirror.datacenter.by/pub/archlinux/$repo/os/$arch
-Server = http://mirrors.atviras.lt/archlinux/$repo/os/$arch
-...
 ```
 
 ### Custom mirrors via stdin
 
-For unsupported distributions or custom mirror lists, pipe URLs (with optional tab-separated country codes) to `stdin`:
+Pipe one URL per line to `rate-mirrors stdin`. You can put a country code before or after the URL, separated by a tab. Use `--separator` to change the delimiter.
 
 ```bash
-# Accepted line formats (tab-separated by default; override with --separator):
-#   URL
-#   COUNTRY<tab>URL
-#   URL<tab>COUNTRY
-
-cat mirrors.txt | rate-mirrors --concurrency=40 stdin \
+cat mirrors.txt | rate-mirrors stdin \
     --path-to-test="extra/os/x86_64/extra.files" \
     --path-to-return='$repo/os/$arch' \
-    --comment-prefix="# " \
     --output-prefix="Server = "
 ```
 
@@ -188,7 +140,3 @@ https://mirror-c.example.org/repo/	DE
 ## License
 
 [Creative Commons Attribution-NonCommercial-ShareAlike 3.0 Unported (CC BY-NC-SA 3.0)](https://creativecommons.org/licenses/by-nc-sa/3.0/)
-
----
-
-<sub>Previously known as "Rate Arch Mirrors" (changed in v0.4.0). [View old README](https://github.com/westandskif/rate-mirrors/blob/98f6417ff30b5148ab80f742c8eb729b78ca20c1/README.md)</sub>
